@@ -1,0 +1,69 @@
+// Part 1: CI + CD from Jenkins. Jenkins EC2 authenticates to ECR/EKS through its IAM role, no stored keys.
+// Images are tagged with the app commit SHA (GIT_COMMIT, set by the "Pipeline script from SCM" checkout).
+pipeline {
+  agent any
+
+  options { disableConcurrentBuilds() } // an older build must not deploy over a newer one
+
+  environment {
+    AWS_REGION = 'ap-southeast-1'
+    REGISTRY   = 'replace-aws-account-id.dkr.ecr.ap-southeast-1.amazonaws.com'
+    CLUSTER    = 'sd6204'
+    INFRA_REPO = 'https://github.com/Eakan-Git/sd6204_aws_infrastructure.git'
+    NAMESPACE  = 'msa-jenkins'
+  }
+
+  triggers { githubPush() }
+
+  stages {
+    stage('Build') {
+      steps {
+        sh '''
+          # Image Updater picks the newest build time; a cached build would keep its old one
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          docker build --build-arg SOURCE_DATE_EPOCH -t $REGISTRY/frontend:$GIT_COMMIT frontend
+          docker build --build-arg SOURCE_DATE_EPOCH -t $REGISTRY/backend:$GIT_COMMIT  backend
+        '''
+      }
+    }
+
+    stage('Push to ECR') {
+      steps {
+        sh '''
+          aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $REGISTRY
+          docker push $REGISTRY/frontend:$GIT_COMMIT
+          docker push $REGISTRY/backend:$GIT_COMMIT
+        '''
+      }
+    }
+
+    stage('Deploy to EKS') {
+      steps {
+        // plain git clone, not the git step: that step would make pushes to the infra repo trigger this job too
+        sh '''
+          rm -rf infra
+          git clone --depth 1 --branch main $INFRA_REPO infra
+          sed -i "s/newTag: .*/newTag: $GIT_COMMIT/" infra/k8s/overlays/$NAMESPACE/kustomization.yaml
+
+          aws eks update-kubeconfig --region $AWS_REGION --name $CLUSTER
+          kubectl apply -k infra/k8s/cluster
+          kubectl apply -k infra/k8s/overlays/$NAMESPACE
+          for app in mongo backend frontend; do
+            kubectl -n $NAMESPACE rollout status deployment/$app --timeout=5m
+          done
+          kubectl -n $NAMESPACE wait --for=jsonpath='{.status.phase}'=Bound pvc/mongo-data --timeout=1m
+        '''
+        sh '''
+          set +x
+          echo "Jenkins deployed app release $GIT_COMMIT from infrastructure commit $(git -C infra rev-parse HEAD)"
+          kubectl -n $NAMESPACE get deployments -o wide
+          kubectl -n $NAMESPACE get pods,pvc,svc
+        '''
+      }
+    }
+  }
+
+  post {
+    always { sh 'docker image prune -f' } // keep the 30 GB disk from filling up
+  }
+}
