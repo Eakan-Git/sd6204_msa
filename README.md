@@ -10,8 +10,8 @@ Todo app for the SD6204 assignment: React frontend, Node.js backend, MongoDB 6.0
 | `Jenkinsfile` | Builds both images, pushes them to ECR tagged with the commit SHA, deploys to `msa-jenkins` on EKS |
 
 Infrastructure and Kubernetes manifests are in
-[sd6204_aws_infrastructure](../sd6204_aws_infrastructure/README.md) and
-[sd6204_azure_infrastructure](../sd6204_azure_infrastructure/README.md). The Azure pipeline is also in the
+[sd6204_aws_infrastructure](https://github.com/Eakan-Git/sd6204_aws_infrastructure) and
+[sd6204_azure_infrastructure](https://github.com/Eakan-Git/sd6204_azure_infrastructure). The Azure pipeline is also in the
 Azure repo.
 
 ## Run locally

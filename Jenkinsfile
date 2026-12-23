@@ -45,7 +45,7 @@ pipeline {
           checkout poll: false, changelog: false, scm: [
             $class: 'GitSCM',
             branches: [[name: '*/main']],
-            userRemoteConfigs: [[url: env.INFRA_REPO, credentialsId: 'sd6204-github-read']]
+            userRemoteConfigs: [[url: env.INFRA_REPO]]
           ]
         }
         sh '''
