@@ -49,7 +49,8 @@ pipeline {
           ]
         }
         sh '''
-          sed -i "s/newTag: .*/newTag: $APP_SHA/" infra/k8s/overlays/$NAMESPACE/kustomization.yaml
+          # The overlay keeps a placeholder registry; use the account this Jenkins host runs in
+          sed -i "s|newName: .*/|newName: $REGISTRY/|; s/newTag: .*/newTag: $APP_SHA/" infra/k8s/overlays/$NAMESPACE/kustomization.yaml
 
           aws eks update-kubeconfig --region $AWS_REGION --name $CLUSTER
           kubectl apply -k infra/k8s/cluster
