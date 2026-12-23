@@ -7,7 +7,8 @@ pipeline {
 
   environment {
     AWS_REGION = 'ap-southeast-1'
-    REGISTRY   = 'replace-aws-account-id.dkr.ecr.ap-southeast-1.amazonaws.com'
+    APP_SHA    = "${sh(script: 'git rev-parse HEAD', returnStdout: true).trim()}"
+    REGISTRY   = "${sh(script: 'aws sts get-caller-identity --query Account --output text', returnStdout: true).trim()}.dkr.ecr.ap-southeast-1.amazonaws.com"
     CLUSTER    = 'sd6204'
     INFRA_REPO = 'https://github.com/Eakan-Git/sd6204_aws_infrastructure.git'
     NAMESPACE  = 'msa-jenkins'
@@ -21,8 +22,8 @@ pipeline {
         sh '''
           # Image Updater picks the newest build time; a cached build would keep its old one
           export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          docker build --build-arg SOURCE_DATE_EPOCH -t $REGISTRY/frontend:$GIT_COMMIT frontend
-          docker build --build-arg SOURCE_DATE_EPOCH -t $REGISTRY/backend:$GIT_COMMIT  backend
+          docker build --build-arg SOURCE_DATE_EPOCH -t $REGISTRY/frontend:$APP_SHA frontend
+          docker build --build-arg SOURCE_DATE_EPOCH -t $REGISTRY/backend:$APP_SHA  backend
         '''
       }
     }
@@ -31,19 +32,24 @@ pipeline {
       steps {
         sh '''
           aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $REGISTRY
-          docker push $REGISTRY/frontend:$GIT_COMMIT
-          docker push $REGISTRY/backend:$GIT_COMMIT
+          docker push $REGISTRY/frontend:$APP_SHA
+          docker push $REGISTRY/backend:$APP_SHA
         '''
       }
     }
 
     stage('Deploy to EKS') {
       steps {
-        // plain git clone, not the git step: that step would make pushes to the infra repo trigger this job too
+        dir('infra') {
+          deleteDir()
+          checkout poll: false, changelog: false, scm: [
+            $class: 'GitSCM',
+            branches: [[name: '*/main']],
+            userRemoteConfigs: [[url: env.INFRA_REPO, credentialsId: 'sd6204-github-read']]
+          ]
+        }
         sh '''
-          rm -rf infra
-          git clone --depth 1 --branch main $INFRA_REPO infra
-          sed -i "s/newTag: .*/newTag: $GIT_COMMIT/" infra/k8s/overlays/$NAMESPACE/kustomization.yaml
+          sed -i "s/newTag: .*/newTag: $APP_SHA/" infra/k8s/overlays/$NAMESPACE/kustomization.yaml
 
           aws eks update-kubeconfig --region $AWS_REGION --name $CLUSTER
           kubectl apply -k infra/k8s/cluster
@@ -55,7 +61,7 @@ pipeline {
         '''
         sh '''
           set +x
-          echo "Jenkins deployed app release $GIT_COMMIT from infrastructure commit $(git -C infra rev-parse HEAD)"
+          echo "Jenkins deployed app release $APP_SHA from infrastructure commit $(git -C infra rev-parse HEAD)"
           kubectl -n $NAMESPACE get deployments -o wide
           kubectl -n $NAMESPACE get pods,pvc,svc
         '''
